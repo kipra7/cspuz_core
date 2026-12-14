@@ -1,12 +1,13 @@
 use crate::puzzles::loop_common::force_shaded_outside;
 use crate::util;
+use cspuz_core::sat::Backend;
 use cspuz_rs::graph;
 use cspuz_rs::items::NumberedArrow;
 use cspuz_rs::serializer::{
     problem_to_url_pzprxs, url_to_problem, Choice, Combinator, Dict, Grid, MaybeSkip,
     NumberedArrowCombinator, Optionalize, Spaces, Tuple2,
 };
-use cspuz_rs::solver::Solver;
+use cspuz_rs::solver::{Config, Solver};
 
 pub fn solve_yajilin(
     outside: bool,
@@ -14,12 +15,22 @@ pub fn solve_yajilin(
 ) -> Option<(graph::BoolGridEdgesIrrefutableFacts, Vec<Vec<Option<bool>>>)> {
     let (h, w) = util::infer_shape(clues);
 
-    let mut solver = Solver::new();
+    let mut config = Config {
+        use_log_encoding: false,
+        ..Config::default()
+    };
+    if matches!(config.backend, Backend::Glucose) {
+        config.optimize_polarity = true;
+    }
+    let mut solver = Solver::with_config(config);
     let is_line = &graph::BoolGridEdges::new(&mut solver, (h - 1, w - 1));
     solver.add_answer_key_bool(&is_line.horizontal);
     solver.add_answer_key_bool(&is_line.vertical);
 
-    let is_passed = &graph::single_cycle_grid_edges(&mut solver, is_line);
+    // Keep the loop connected and derive each cell's degree directly from
+    // its clue or shading, avoiding a separate "passed" variable.
+    let (edges, grid) = is_line.representation();
+    graph::active_vertices_connected(&mut solver, &edges, &grid.line_graph());
     let is_black = &solver.bool_var_2d((h, w));
     if outside {
         force_shaded_outside(&mut solver, is_black, is_line, h, w);
@@ -31,7 +42,7 @@ pub fn solve_yajilin(
     for y in 0..h {
         for x in 0..w {
             if let Some((dir, n)) = clues[y][x] {
-                solver.add_expr(!is_passed.at((y, x)));
+                solver.add_expr(!is_line.vertex_neighbors((y, x)));
                 solver.add_expr(!is_black.at((y, x)));
                 if n < 0 {
                     continue;
@@ -40,7 +51,8 @@ pub fn solve_yajilin(
                     solver.add_expr(cells.count_true().eq(n));
                 }
             } else {
-                solver.add_expr(is_passed.at((y, x)) ^ is_black.at((y, x)));
+                let degree = is_line.vertex_neighbors((y, x)).count_true();
+                solver.add_expr(degree.eq(is_black.at((y, x)).ite(0, 2)));
             }
         }
     }
