@@ -5,10 +5,20 @@ use std::time::Instant;
 #[test]
 #[ignore = "includes long-running uniqueness proofs"]
 fn firefly_unique_boards() {
+    check_boards(include_str!("firefly.txt"));
+}
+
+#[test]
+#[ignore = "includes long-running multiple-solution proofs"]
+fn firefly_multiple_boards() {
+    check_boards(include_str!("firefly_multiple.txt"));
+}
+
+fn check_boards(cases: &str) {
     // Reference answers from the rank model (90e6252), horizontal then
     // vertical edges, each in row-major order. Check every edge, not just
     // the number of confirmed lines.
-    for (index, case) in include_str!("firefly.txt").lines().enumerate() {
+    for (index, case) in cases.lines().enumerate() {
         let (url, expected) = case.split_once(' ').unwrap();
         let clues = deserialize_problem(url).unwrap();
         let start = Instant::now();

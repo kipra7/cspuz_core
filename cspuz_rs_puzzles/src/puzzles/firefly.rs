@@ -1,11 +1,12 @@
 use crate::util;
+use cspuz_core::sat::Backend;
 use cspuz_rs::graph;
 use cspuz_rs::items::{Arrow, NumberedArrow};
 use cspuz_rs::serializer::{
     problem_to_url, url_to_problem, Choice, Combinator, Grid, MaybeSkip, NumberedArrowCombinator,
     Optionalize, Spaces,
 };
-use cspuz_rs::solver::{count_true, BoolVar, IntVar, Solver};
+use cspuz_rs::solver::{count_true, BoolVar, Config, IntVar, Solver};
 
 pub fn solve_firefly(
     clues: &[Vec<Option<NumberedArrow>>],
@@ -21,7 +22,16 @@ pub fn solve_firefly(
         });
     }
 
-    let mut solver = Solver::new();
+    // Prefer counterexamples that refute many undecided edges at once.
+    // Keep Solver::new's encoding and leave other backends unchanged.
+    let mut config = Config {
+        use_log_encoding: false,
+        ..Config::default()
+    };
+    if matches!(config.backend, Backend::Glucose) {
+        config.optimize_polarity = true;
+    }
+    let mut solver = Solver::with_config(config);
     let is_line = &graph::BoolGridEdges::new(&mut solver, (h - 1, w - 1));
     solver.add_answer_key_bool(&is_line.horizontal);
     solver.add_answer_key_bool(&is_line.vertical);
@@ -113,7 +123,9 @@ pub fn solve_firefly(
                         continue;
                     }
                     if let Some((in_edge_i, out_edge_i, n_turn_i)) = adj[i].as_ref() {
-                        arrivals.push(in_edge_i.clone());
+                        if n_fireflies == 1 {
+                            arrivals.push(in_edge_i.clone());
+                        }
                         solver.add_expr(!out_edge_i);
                         solver
                             .add_expr(in_edge_i.imp(n_turn_i.eq(0) | n_turn_i.eq(n_turn_unknown)));
@@ -157,10 +169,12 @@ pub fn solve_firefly(
         }
     }
 
-    // Ordinary cells conserve flow. Each firefly emits one beam, so the
-    // total number of incoming beams is fixed, even when individual
-    // fireflies have no incoming beam or receive several.
-    solver.add_expr(count_true(&arrivals).eq(n_fireflies));
+    // With a single firefly its beam must return to it. Stating this
+    // explicitly helps on sparse boards. With several fireflies the global
+    // incoming count can slow down search, and individual counts may vary.
+    if n_fireflies == 1 {
+        solver.add_expr(count_true(&arrivals).eq(1));
+    }
 
     solver.irrefutable_facts().map(|f| f.get(is_line))
 }
@@ -242,6 +256,18 @@ mod tests {
         let column = solve_firefly(&vec![vec![None]; 3]).unwrap();
         assert_eq!(column.vertical, vec![vec![Some(false)]; 2]);
         assert!(solve_firefly(&[vec![None]]).is_none());
+    }
+
+    #[test]
+    fn test_firefly_single_return() {
+        // The only possible route is the perimeter, with three turns.
+        let mut clues = vec![vec![None; 2]; 2];
+        clues[0][0] = Some((Arrow::Down, 3));
+        let facts = solve_firefly(&clues).unwrap();
+        assert_eq!(facts.horizontal, vec![vec![Some(true)]; 2]);
+        assert_eq!(facts.vertical, vec![vec![Some(true); 2]]);
+        clues[0][0] = Some((Arrow::Down, 2));
+        assert!(solve_firefly(&clues).is_none());
     }
 
     #[test]
