@@ -10,3 +10,5 @@
 - git submodule update --init --recursive の後、変更した種目・機能の回帰テストを追加し、cargo test を実行する。Wasm は --no-default-features でビルドされる点に注意する。
 - realtimepuz の docs/wasm.md に従い、同リポジトリで ./scripts/build-wasm.sh local ../cspuz_core と WASM_VARIANT=local node --test test/solver.test.mjs を実行する。描画・入力への影響があれば独自版の UI でも検証する。
 - PR に例題 URL、期待する確定部分、互換性、実行結果、未検証の項目を記録する。realtimepuz への採用は別の変更で、マージ後のコミットを固定する。生成物やローカルの Cargo.lock はコミットしない。
+
+- 採用した高速化、唯一解判定・部分求解の検討事項、追加の回帰試験は [リアルタイム求解の方針](docs/realtime.md) を参照する。
