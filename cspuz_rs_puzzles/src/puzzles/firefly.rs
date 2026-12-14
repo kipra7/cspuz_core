@@ -1,18 +1,37 @@
 use crate::util;
+use cspuz_core::sat::Backend;
 use cspuz_rs::graph;
 use cspuz_rs::items::{Arrow, NumberedArrow};
 use cspuz_rs::serializer::{
     problem_to_url, url_to_problem, Choice, Combinator, Grid, MaybeSkip, NumberedArrowCombinator,
     Optionalize, Spaces,
 };
-use cspuz_rs::solver::{count_true, BoolVar, IntVar, Solver};
+use cspuz_rs::solver::{count_true, BoolVar, Config, IntVar, Solver};
 
 pub fn solve_firefly(
     clues: &[Vec<Option<NumberedArrow>>],
 ) -> Option<graph::BoolGridEdgesIrrefutableFacts> {
     let (h, w) = util::infer_shape(clues);
 
-    let mut solver = Solver::new();
+    // With no fireflies the empty drawing is feasible, and every edge
+    // belongs to a possible directed 2x2 loop. Thus no edge is fixed.
+    if h >= 2 && w >= 2 && clues.iter().flatten().all(Option::is_none) {
+        return Some(graph::BoolGridEdgesIrrefutableFacts {
+            horizontal: vec![vec![None; w - 1]; h],
+            vertical: vec![vec![None; w]; h - 1],
+        });
+    }
+
+    // Prefer counterexamples that refute many undecided edges at once.
+    // Keep Solver::new's encoding and leave other backends unchanged.
+    let mut config = Config {
+        use_log_encoding: false,
+        ..Config::default()
+    };
+    if matches!(config.backend, Backend::Glucose) {
+        config.optimize_polarity = true;
+    }
+    let mut solver = Solver::with_config(config);
     let is_line = &graph::BoolGridEdges::new(&mut solver, (h - 1, w - 1));
     solver.add_answer_key_bool(&is_line.horizontal);
     solver.add_answer_key_bool(&is_line.vertical);
@@ -26,31 +45,23 @@ pub fn solve_firefly(
     );
     solver.add_expr(!(line_ul.as_sequence() & line_dr.as_sequence()));
 
-    // unicyclic
-    let ignored_edge = &graph::BoolGridEdges::new(&mut solver, (h - 1, w - 1));
-    solver.add_expr(ignored_edge.as_sequence().count_true().eq(1));
-    let rank = &solver.int_var_2d((h, w), 0, (h * w - 1) as i32);
-    solver.add_expr(
-        (&line_ul.horizontal & !&ignored_edge.horizontal)
-            .imp(rank.slice((.., ..(w - 1))).lt(rank.slice((.., 1..)))),
-    );
-    solver.add_expr(
-        (&line_ul.vertical & !&ignored_edge.vertical)
-            .imp(rank.slice((..(h - 1), ..)).lt(rank.slice((1.., ..)))),
-    );
-    solver.add_expr(
-        (&line_dr.horizontal & !&ignored_edge.horizontal)
-            .imp(rank.slice((.., ..(w - 1))).gt(rank.slice((.., 1..)))),
-    );
-    solver.add_expr(
-        (&line_dr.vertical & !&ignored_edge.vertical)
-            .imp(rank.slice((..(h - 1), ..)).gt(rank.slice((1.., ..)))),
-    );
+    // Every used vertex has outdegree one, so each weak component has
+    // exactly one directed cycle. Connect the used edges directly, allowing
+    // several beams to end at the same firefly.
+    let (edges, grid) = is_line.representation();
+    if edges.is_empty() {
+        // The old model required exactly one edge to be exempt from ranking.
+        return None;
+    }
+    graph::active_vertices_connected(&mut solver, &edges, &grid.line_graph());
 
+    let mut arrivals = vec![];
+    let mut n_fireflies = 0;
     let mut max_n_turn = 0;
     for y in 0..h {
         for x in 0..w {
             if let Some((_, n)) = clues[y][x] {
+                n_fireflies += 1;
                 max_n_turn = max_n_turn.max(n);
             }
         }
@@ -112,6 +123,9 @@ pub fn solve_firefly(
                         continue;
                     }
                     if let Some((in_edge_i, out_edge_i, n_turn_i)) = adj[i].as_ref() {
+                        if n_fireflies == 1 {
+                            arrivals.push(in_edge_i.clone());
+                        }
                         solver.add_expr(!out_edge_i);
                         solver
                             .add_expr(in_edge_i.imp(n_turn_i.eq(0) | n_turn_i.eq(n_turn_unknown)));
@@ -153,6 +167,13 @@ pub fn solve_firefly(
                 }
             }
         }
+    }
+
+    // With a single firefly its beam must return to it. Stating this
+    // explicitly helps on sparse boards. With several fireflies the global
+    // incoming count can slow down search, and individual counts may vary.
+    if n_fireflies == 1 {
+        solver.add_expr(count_true(&arrivals).eq(1));
     }
 
     solver.irrefutable_facts().map(|f| f.get(is_line))
@@ -219,6 +240,69 @@ mod tests {
             ]),
         };
         assert_eq!(ans, expected);
+    }
+
+    #[test]
+    fn test_firefly_empty_board() {
+        for (h, w) in [(2, 2), (2, 5), (4, 2), (8, 8), (10, 10)] {
+            let facts = solve_firefly(&vec![vec![None; w]; h]).unwrap();
+            assert_eq!(facts.horizontal, vec![vec![None; w - 1]; h]);
+            assert_eq!(facts.vertical, vec![vec![None; w]; h - 1]);
+        }
+
+        // A single row or column cannot contain a cycle.
+        let row = solve_firefly(&[vec![None; 3]]).unwrap();
+        assert_eq!(row.horizontal, vec![vec![Some(false); 2]]);
+        let column = solve_firefly(&vec![vec![None]; 3]).unwrap();
+        assert_eq!(column.vertical, vec![vec![Some(false)]; 2]);
+        assert!(solve_firefly(&[vec![None]]).is_none());
+    }
+
+    #[test]
+    fn test_firefly_single_return() {
+        // The only possible route is the perimeter, with three turns.
+        let mut clues = vec![vec![None; 2]; 2];
+        clues[0][0] = Some((Arrow::Down, 3));
+        let facts = solve_firefly(&clues).unwrap();
+        assert_eq!(facts.horizontal, vec![vec![Some(true)]; 2]);
+        assert_eq!(facts.vertical, vec![vec![Some(true); 2]]);
+        clues[0][0] = Some((Arrow::Down, 2));
+        assert!(solve_firefly(&clues).is_none());
+    }
+
+    #[test]
+    fn test_firefly_separate_cycles() {
+        use Arrow::*;
+        // Two forced 2x2 cycles cannot belong to one connected solution.
+        let row = |a, b| vec![Some((a, 0)), Some((b, 0)), Some((a, 0)), Some((b, 0))];
+        assert!(solve_firefly(&[row(Right, Down), row(Up, Left)]).is_none());
+    }
+
+    #[test]
+    fn test_firefly_two_arrivals() {
+        // A square with a fifth firefly feeding into its top-right corner.
+        use Arrow::*;
+        let clues = [
+            vec![Some((Right, 0)), Some((Down, 0)), Some((Left, 0))],
+            vec![Some((Up, 0)), Some((Left, 0)), None],
+        ];
+        let facts = solve_firefly(&clues).unwrap();
+        assert_eq!(facts.horizontal[0], [Some(true), Some(true)]);
+        assert_eq!(facts.horizontal[1], [Some(true), Some(false)]);
+        assert_eq!(facts.vertical[0], [Some(true), Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn test_firefly_multiple_routes() {
+        use Arrow::*;
+        let mut clues = vec![vec![None; 4]; 4];
+        for (y, x, dir) in [(0, 0, Right), (0, 3, Down), (3, 3, Left), (3, 0, Up)] {
+            clues[y][x] = Some((dir, -1));
+        }
+        let facts = solve_firefly(&clues).unwrap();
+        assert_eq!(facts.horizontal[0][0], Some(true));
+        assert_eq!(facts.vertical[0][0], Some(true));
+        assert_eq!(facts.horizontal[0][1], None);
     }
 
     #[test]
