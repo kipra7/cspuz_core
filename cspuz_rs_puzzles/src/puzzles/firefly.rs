@@ -12,6 +12,15 @@ pub fn solve_firefly(
 ) -> Option<graph::BoolGridEdgesIrrefutableFacts> {
     let (h, w) = util::infer_shape(clues);
 
+    // With no fireflies the empty drawing is feasible, and every edge
+    // belongs to a possible directed 2x2 loop. Thus no edge is fixed.
+    if h >= 2 && w >= 2 && clues.iter().flatten().all(Option::is_none) {
+        return Some(graph::BoolGridEdgesIrrefutableFacts {
+            horizontal: vec![vec![None; w - 1]; h],
+            vertical: vec![vec![None; w]; h - 1],
+        });
+    }
+
     let mut solver = Solver::new();
     let is_line = &graph::BoolGridEdges::new(&mut solver, (h - 1, w - 1));
     solver.add_answer_key_bool(&is_line.horizontal);
@@ -217,6 +226,22 @@ mod tests {
             ]),
         };
         assert_eq!(ans, expected);
+    }
+
+    #[test]
+    fn test_firefly_empty_board() {
+        for (h, w) in [(2, 2), (2, 5), (4, 2), (8, 8), (10, 10)] {
+            let facts = solve_firefly(&vec![vec![None; w]; h]).unwrap();
+            assert_eq!(facts.horizontal, vec![vec![None; w - 1]; h]);
+            assert_eq!(facts.vertical, vec![vec![None; w]; h - 1]);
+        }
+
+        // A single row or column cannot contain a cycle.
+        let row = solve_firefly(&[vec![None; 3]]).unwrap();
+        assert_eq!(row.horizontal, vec![vec![Some(false); 2]]);
+        let column = solve_firefly(&vec![vec![None]; 3]).unwrap();
+        assert_eq!(column.vertical, vec![vec![Some(false)]; 2]);
+        assert!(solve_firefly(&[vec![None]]).is_none());
     }
 
     #[test]
