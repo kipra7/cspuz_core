@@ -8,7 +8,7 @@
 
 - 独自ルールは専用モジュールや明示的なオプションに分け、通常ルールと従来の URL の意味を保つ。Wasm の公開関数、メモリ管理、Board の JSON 形式を変える場合は利用側との互換性を検証する。
 - git submodule update --init --recursive の後、変更した種目・機能の回帰テストを追加し、cargo test を実行する。Wasm は --no-default-features でビルドされる点に注意する。
-- realtimepuz の docs/wasm.md に従い、同リポジトリで ./scripts/build-wasm.sh local ../cspuz_core と WASM_VARIANT=local node --test test/solver.test.mjs を実行する。描画・入力への影響があれば独自版の UI でも検証する。
+- Wasm は realtimepuz で確かめる。realtimepuz の upstream/cspuz_core を確かめたいコミットに checkout して git add し（build-wasm.sh は gitlink と作業ツリーの不一致を拒否する）、emsdk 6.0.12 の環境で ./scripts/build-wasm.sh と node --test test/solver.test.mjs を実行する。描画・入力に影響する変更は、./scripts/build-pzprjs.sh と ./scripts/build-ui.sh でサイトを作り、npm run test:ui でも確かめる。手順の詳細は realtimepuz の docs/wasm.md と update-upstream Skill を参照する。
 - PR に例題 URL、期待する確定部分、互換性、実行結果、未検証の項目を記録する。realtimepuz への採用は別の変更で、マージ後のコミットを固定する。生成物やローカルの Cargo.lock はコミットしない。
 
 - 採用した高速化、唯一解判定・部分求解の検討事項、追加の回帰試験は [リアルタイム求解の方針](docs/realtime.md) を参照する。
